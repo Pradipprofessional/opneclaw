@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "setup": "node ./scripts/setup-openclaw-sandbox.mjs"
+    "setup": "node ./scripts/setup-openclaw-sandbox.mjs",
+    "sync:gateway-config": "node ./scripts/sync-local-gateway-config.mjs",
+    "ensure": "node ./scripts/ensure-openclaw-sandbox.mjs",
+    "watch:20m": "node ./scripts/watch-ensure-openclaw-sandbox.mjs"
   },
   "dependencies": {
     "@vercel/sandbox": "^1.8.0"

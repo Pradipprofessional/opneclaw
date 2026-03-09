@@ -1,0 +1,23 @@
+{
+  "meta": {
+    "lastTouchedVersion": "2026.3.8",
+    "syncedAt": "2026-03-09T18:03:16.294Z",
+    "source": "local-openclaw"
+  },
+  "gateway": {
+    "port": 18789,
+    "mode": "local",
+    "bind": "loopback",
+    "auth": {
+      "mode": "token",
+      "token": "458939c3bb29ed963399156c7164a7739bdc058044d3fb48"
+    },
+    "tailscale": {
+      "mode": "off",
+      "resetOnExit": false
+    },
+    "remote": {
+      "token": "458939c3bb29ed963399156c7164a7739bdc058044d3fb48"
+    }
+  }
+}
