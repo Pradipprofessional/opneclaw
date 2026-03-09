@@ -10,6 +10,7 @@ const GATEWAY_STARTUP_TIMEOUT_MS = Number(process.env.GATEWAY_STARTUP_TIMEOUT_MS
 const STATE_FILE = process.env.SANDBOX_STATE_FILE ?? ".sandbox-state.json";
 const CONFIG_SOURCE =
   process.env.OPENCLAW_CONFIG_SOURCE ?? path.resolve(process.cwd(), "openclaw.sandbox.json");
+const SANDBOX_AUTH_MODE = process.env.OPENCLAW_SANDBOX_AUTH_MODE ?? "none";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,6 +64,14 @@ async function waitForGateway(url, timeoutMs) {
   throw new Error(`OpenClaw gateway did not become reachable within ${timeoutMs}ms at ${url}`);
 }
 
+async function assertGatewayProcessRunning(sandbox) {
+  const result = await sandbox.runCommand("sh", ["-lc", "pgrep -af 'openclaw gateway' || true"]);
+  const stdout = (await result.stdout()).trim();
+  if (!stdout) {
+    throw new Error("OpenClaw gateway process is not running after startup.");
+  }
+}
+
 async function isSandboxHealthy(sandbox) {
   if (sandbox.status !== "running") return false;
   try {
@@ -75,11 +84,44 @@ async function isSandboxHealthy(sandbox) {
   }
 }
 
-async function maybeApplySandboxConfig(sandbox) {
+function normalizeConfigForSandbox(config, sandboxUrl) {
+  const next = config && typeof config === "object" ? { ...config } : {};
+  const gateway = next.gateway && typeof next.gateway === "object" ? { ...next.gateway } : {};
+  const controlUi =
+    gateway.controlUi && typeof gateway.controlUi === "object" ? { ...gateway.controlUi } : {};
+
+  const allowed = new Set(Array.isArray(controlUi.allowedOrigins) ? controlUi.allowedOrigins : []);
+  allowed.add(sandboxUrl);
+  allowed.add("http://localhost:3000");
+  allowed.add("http://127.0.0.1:3000");
+  controlUi.allowedOrigins = Array.from(allowed);
+
+  gateway.mode = "local";
+  gateway.bind = gateway.bind ?? "loopback";
+  gateway.port = OPENCLAW_PORT;
+  gateway.controlUi = controlUi;
+  gateway.auth = {
+    ...(gateway.auth && typeof gateway.auth === "object" ? gateway.auth : {}),
+    mode: SANDBOX_AUTH_MODE,
+  };
+  if (SANDBOX_AUTH_MODE === "none" && gateway.auth.token) {
+    delete gateway.auth.token;
+  }
+
+  next.gateway = gateway;
+  return next;
+}
+
+async function maybeApplySandboxConfig(sandbox, sandboxUrl) {
   try {
-    const content = await fs.readFile(CONFIG_SOURCE);
+    const raw = await fs.readFile(CONFIG_SOURCE, "utf8");
+    const parsed = JSON.parse(raw);
+    const normalized = normalizeConfigForSandbox(parsed, sandboxUrl);
+    const content = Buffer.from(JSON.stringify(normalized, null, 2));
     await sandbox.writeFiles([{ path: "/home/vercel-sandbox/.openclaw/openclaw.json", content }]);
-    console.log(`Applied config from ${CONFIG_SOURCE}`);
+    console.log(
+      `Applied normalized config from ${CONFIG_SOURCE} (auth=${SANDBOX_AUTH_MODE}, origin=${sandboxUrl})`
+    );
   } catch (error) {
     if (error && typeof error === "object" && error.code === "ENOENT") {
       console.log(`Config source not found at ${CONFIG_SOURCE}; skipping config copy.`);
@@ -104,14 +146,17 @@ async function createAndConfigureSandbox() {
 
   await runAndRequireZero(sandbox, "npm", ["install", "-g", "openclaw@latest"], { sudo: true });
   await runAndRequireZero(sandbox, "openclaw", ["--version"]);
-  await maybeApplySandboxConfig(sandbox);
+  await maybeApplySandboxConfig(sandbox, url);
 
   await sandbox.runCommand(
     "openclaw",
     ["gateway", "--port", String(OPENCLAW_PORT), "--allow-unconfigured"],
     { detached: true }
   );
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  await assertGatewayProcessRunning(sandbox);
   await waitForGateway(url, GATEWAY_STARTUP_TIMEOUT_MS);
+  await runAndRequireZero(sandbox, "openclaw", ["gateway", "health"]);
 
   await writeState({
     sandboxId: sandbox.sandboxId,

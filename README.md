@@ -74,7 +74,10 @@ Optional:
 - `ENSURE_INTERVAL_MS` (default `1200000`, 20 minutes)
 - `SANDBOX_STATE_FILE` (default `.sandbox-state.json`)
 - `OPENCLAW_CONFIG_SOURCE` (default `./openclaw.sandbox.json`)
+- `OPENCLAW_SANDBOX_AUTH_MODE` (`none` by default; set `token` if you want token auth)
 
 Notes:
 - Vercel Sandbox does not run forever. On Hobby, max runtime is 45 minutes per sandbox.
 - The watcher keeps replacing expired sandboxes; it does not extend a stopped sandbox.
+- On every new sandbox, the scripts normalize gateway config and always add the sandbox URL to
+  `gateway.controlUi.allowedOrigins` plus localhost origins.
