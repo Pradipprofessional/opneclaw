@@ -4,6 +4,7 @@ import { Sandbox } from "@vercel/sandbox";
 const OPENCLAW_PORT = Number(process.env.OPENCLAW_PORT ?? 18789);
 const SANDBOX_TIMEOUT_MS = Number(process.env.SANDBOX_TIMEOUT_MS ?? 30 * 60 * 1000);
 const START_GATEWAY = (process.env.START_GATEWAY ?? "1") === "1";
+const GATEWAY_STARTUP_TIMEOUT_MS = Number(process.env.GATEWAY_STARTUP_TIMEOUT_MS ?? 30000);
 
 function credentialsFromEnv() {
   const token = process.env.VERCEL_TOKEN;
@@ -31,6 +32,28 @@ async function runAndRequireZero(sandbox, command, args = [], opts = {}) {
   }
 }
 
+async function waitForGateway(url, timeoutMs) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      const res = await fetch(url, { method: "GET" });
+      if (res.ok) return;
+    } catch {
+      // Ignore transient startup/network errors and retry until timeout.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error(`OpenClaw gateway did not become reachable within ${timeoutMs}ms at ${url}`);
+}
+
+async function assertGatewayProcessRunning(sandbox) {
+  const result = await sandbox.runCommand("sh", ["-lc", "pgrep -af 'openclaw gateway' || true"]);
+  const stdout = (await result.stdout()).trim();
+  if (!stdout) {
+    throw new Error("OpenClaw gateway process is not running after startup.");
+  }
+}
+
 async function main() {
   console.log("Creating sandbox...");
   const sandbox = await Sandbox.create({
@@ -52,10 +75,18 @@ async function main() {
 
     if (START_GATEWAY) {
       console.log("\nStarting OpenClaw gateway (detached)...");
-      await sandbox.runCommand("openclaw", ["gateway", "--port", String(OPENCLAW_PORT)], {
-        detached: true,
-      });
-      console.log(`Gateway should be reachable at: ${sandbox.domain(OPENCLAW_PORT)}`);
+      await sandbox.runCommand(
+        "openclaw",
+        ["gateway", "--port", String(OPENCLAW_PORT), "--allow-unconfigured"],
+        {
+          detached: true,
+        }
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await assertGatewayProcessRunning(sandbox);
+      const url = sandbox.domain(OPENCLAW_PORT);
+      await waitForGateway(url, GATEWAY_STARTUP_TIMEOUT_MS);
+      console.log(`Gateway is reachable at: ${url}`);
     }
 
     console.log("\nDone.");
